@@ -13,8 +13,12 @@ export default function VisitorForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [hasStream, setHasStream] = useState(false);          // ← NEW: track camera state
-  const [uploadedName, setUploadedName] = useState<string>(''); // ← NEW: show chosen file name
+  const [hasStream, setHasStream] = useState(false);            // track camera state
+  const [uploadedName, setUploadedName] = useState<string>(''); // show chosen file name
+
+  // NEW: flat dropdown data
+  const [flatOptions, setFlatOptions] = useState<string[]>([]);
+  const [loadingFlats, setLoadingFlats] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -37,6 +41,61 @@ export default function VisitorForm() {
     };
   }, [pushEnabled, setPushEnabled]);
 
+  // ---------- Fetch flat dropdown options ----------
+  useEffect(() => {
+    const fetchFlats = async () => {
+      try {
+        setLoadingFlats(true);
+        const base = (import.meta as any).env?.VITE_API_BASE_URL || '';
+        const norm = (s: string) => s.replace(/\/+$/, '');
+        const apiBase = norm(base || '');
+
+        // Prefer /flats; if not present, fall back to /flat-owners
+        const urls = [`${apiBase}/flats`, `${apiBase}/flat-owners`];
+
+        let rows: any[] = [];
+        for (const u of urls) {
+          try {
+            const res = await fetch(u);
+            if (res.ok) {
+              const json = await res.json();
+              if (Array.isArray(json)) {
+                rows = json;
+                break;
+              }
+            }
+          } catch {
+            // try next url
+          }
+        }
+
+        const options = rows
+          .map((x) => {
+            // tolerate different API shapes: flat_number / number / flatNumber
+            const block = x.block ?? '';
+            const num =
+              x.flat_number ??
+              x.number ??
+              x.flatNumber ??
+              '';
+            const combined = [block, num].filter(Boolean).join('-');
+            return combined;
+          })
+          .filter(Boolean);
+
+        // de-dupe + sort
+        setFlatOptions([...new Set(options)].sort((a, b) => a.localeCompare(b)));
+      } catch {
+        setFlatOptions([]);
+      } finally {
+        setLoadingFlats(false);
+      }
+    };
+
+    fetchFlats();
+  }, []);
+  // -------------------------------------------------
+
   const startCamera = async () => {
     setError(null);
     try {
@@ -46,7 +105,7 @@ export default function VisitorForm() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
-      setHasStream(true);                                      // ← NEW
+      setHasStream(true);
     } catch {
       setError('Unable to access camera. Try file upload.');
     }
@@ -56,7 +115,7 @@ export default function VisitorForm() {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
-    setHasStream(false);                                       // ← NEW
+    setHasStream(false);
   };
 
   const captureFrame = () => {
@@ -78,7 +137,7 @@ export default function VisitorForm() {
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    setUploadedName(f.name);                                   // ← NEW
+    setUploadedName(f.name);
     const c = await compressImage(f);
     setImgUrl(URL.createObjectURL(c));
   };
@@ -159,7 +218,7 @@ export default function VisitorForm() {
                     </div>
                   </div>
 
-                  {/* Mobile-friendly buttons: full width on xs, 3 columns on sm+ */}
+                  {/* Mobile-friendly buttons */}
                   <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
                     <button type="button" onClick={startCamera} className="btn w-full">Start Camera</button>
                     <button
@@ -230,9 +289,27 @@ export default function VisitorForm() {
                 <label htmlFor="phone" className="label">Phone</label>
                 <input id="phone" className="input" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g., 98765 43210" required />
               </div>
+
+              {/* Flat / Block with dropdown suggestions */}
               <div className="grid gap-2">
                 <label htmlFor="flat" className="label">Flat / Block</label>
-                <input id="flat" className="input" value={flat} onChange={(e) => setFlat(e.target.value)} placeholder="e.g., B-604" required />
+                <input
+                  id="flat"
+                  className="input"
+                  value={flat}
+                  onChange={(e) => setFlat(e.target.value)}
+                  placeholder={loadingFlats ? 'Loading flats…' : 'e.g., B-604'}
+                  list="flat-options"
+                  required
+                />
+                <datalist id="flat-options">
+                  {flatOptions.map((opt) => (
+                    <option key={opt} value={opt} />
+                  ))}
+                </datalist>
+                <p className="text-[11px] text-gray-500">
+                  {loadingFlats ? 'Loading available flats…' : 'Choose from list or type manually.'}
+                </p>
               </div>
 
               <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
